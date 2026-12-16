@@ -28,6 +28,18 @@ from src.visualizer import (
 from config.settings import RISK_PERCENT, COLOR_BULLISH, COLOR_BEARISH
 
 
+def _get_last_refresh():
+    try:
+        from src.db_manager import db_manager as _dbm
+        row = _dbm.execute_query(
+            "SELECT value FROM meta WHERE key = 'last_refresh'", fetch='one')
+        if row is None:
+            return None
+        return row[0] if isinstance(row, (tuple, list)) else row['value']
+    except Exception:
+        return None
+
+
 # Sidebar
 st.sidebar.title("🎯 IDX Hybrid Sniper")
 st.sidebar.markdown("*Swing Entry, Trend Exit*")
@@ -109,6 +121,13 @@ with st.sidebar.expander("📂 Import/Export CSV"):
 # Show current tickers
 tickers = data_engine.get_tickers()
 st.sidebar.markdown(f"**Total:** {len(tickers)} stocks")
+
+# 🕐 FRESHNESS NOTIFICATION - visible on EVERY page, EVERY open
+_last_refresh = _get_last_refresh()
+if _last_refresh:
+    st.sidebar.success(f"🕐 Last data refresh: {_last_refresh}")
+else:
+    st.sidebar.warning("🕐 No refresh stamp yet - first cron/run will create it.")
 
 # Update data button (GHOST-KILLER: Triggers Cloud Action instead of local loop)
 if st.sidebar.button("🔄 Update All Data"):
@@ -329,6 +348,10 @@ elif page == "📊 Market Screener":
     st.title("📊 Market Screener")
     st.markdown("Scan pasar untuk mencari setup SMC dan Momentum Entry")
 
+    # 🕐 Contextual freshness line on the screener itself
+    if _last_refresh:
+        st.info(f"🕐 Data basis last refreshed: **{_last_refresh}** — an unchecked Scan uses exactly this data. Auto-refreshes: 10:20 / 12:15 / 13:50 / 17:15 WIB.")
+
     # Auto-load cached scan results on first load
     from src.scan_cache import load_scan_results, get_cache_info
 
@@ -353,12 +376,12 @@ elif page == "📊 Market Screener":
     with st.expander("ℹ️ How to Use Market Screener"):
         st.markdown('''
         **Steps:**
-        1. Tick ⚡ box ONLY when you need LIVE Yahoo data (cloud refresh ~8-12 min).
-        2. Click `🔍 Scan Market Now` button (RAM scan ~1-2 min).
-        3. Read the 📅 Data basis caption under Last Scan - it tells you exactly how fresh the candles are.
+        1. Data auto-refreshes at 10:20 / 12:15 / 13:50 / 17:15 WIB - you do NOTHING.
+        2. At 12:30+ or 17:40+, just click `🔍 Scan Market Now` UNCHECKED (~1-2 min).
+        3. Read the 🕐 stamp - it tells you exactly how fresh the candles are.
         4. Use 📥 CSV / 🌐 HTML buttons (directly under the table) to export.
         5. In the HTML report: **click any column header to sort** (▲/▼).
-        6. Use Signal Details Inspector for in-depth analysis.
+        6. ⚡ checkbox = emergency manual refresh only (cloud ~8-12 min).
 
         **Signal Quality Guide:**
         - 🟢 **Best**: SMC Confirmed + STRONG rejection + RS > +10%
@@ -371,7 +394,7 @@ elif page == "📊 Market Screener":
 
     with col1:
         scan_button = st.button("🔍 Scan Market Now", type="primary")
-        live_update = st.checkbox("⚡ Refresh LIVE Yahoo data first (cloud ~8-12 min)", value=False)
+        live_update = st.checkbox("⚡ Emergency LIVE refresh (cloud ~8-12 min)", value=False)
 
     with col2:
         # Clear cache button
@@ -427,6 +450,7 @@ elif page == "📊 Market Screener":
                     else:
                         st.error(f"⚡ Dispatch rejected by GitHub (HTTP {_rp.status_code}). "
                                  f"If 401/403: GH_PAT secret invalid/expired - update it in Streamlit secrets. "
+                                 f"If 422: workflow disabled - Actions tab -> Enable workflow. "
                                  f"Scanning with existing DB data instead.")
                 except Exception:
                     st.error("⚡ Dispatch request failed (network). Scanning with existing DB data instead.")
@@ -464,7 +488,7 @@ elif page == "📊 Market Screener":
                         st.warning("⚡ Cloud refresh still running after 12 min - scanning existing DB data now. "
                                    "It lands in DB shortly; an unchecked scan in a few minutes will show it.")
         else:
-            st.info("📡 Fast Scan: using database. Tick ⚡ box for LIVE Yahoo batch update via cloud.")
+            st.info("📡 Fast Scan: using database (auto-refreshed by cron). ⚡ = emergency manual refresh only.")
 
         with st.spinner(f"⚡ RAM-scanning {len(tickers)} stocks (ONE bulk query, CPU only, ~1-2 min)..."):
             from src.ram_scan import run_ram_scan
@@ -1179,4 +1203,4 @@ st.markdown(
     "IDX Hybrid Sniper v2.0 | Buy on Weakness, Sell on Strength, Ride the Monster Trend"
     "</div>",
     unsafe_allow_html=True
-                                                       )
+            )
