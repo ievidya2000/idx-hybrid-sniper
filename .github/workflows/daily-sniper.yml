@@ -2,13 +2,13 @@ name: daily-sniper
 
 on:
   schedule:
-    # 10:20 WIB
+    # 10:20 WIB -> morning refresh + report
     - cron: "20 3 * * 1-5"
-    # 12:20 WIB
-    - cron: "20 5 * * 1-5"
-    # 13:50 WIB
+    # 12:15 WIB -> SESI 1 CLOSE refresh + report
+    - cron: "15 5 * * 1-5"
+    # 13:50 WIB -> mid session 2 refresh + report
     - cron: "50 6 * * 1-5"
-    # 17:15 WIB
+    # 17:15 WIB -> EOD refresh + report
     - cron: "15 10 * * 1-5"
   workflow_dispatch:
 
@@ -35,7 +35,7 @@ jobs:
           pip install -r requirements.txt
           pip install "curl_cffi>=0.15"
 
-      - name: Lightning update v7 (fetch 6-min cap + bulk save)
+      - name: Lightning update v8 (fetch 6-min cap + bulk save + WIB stamp)
         run: |
           timeout -k 15 660 python -c "from src.fast_update import run_lightning_update as r; r(hard_exit=True)" || echo "UPDATE GUARD TRIGGERED - continuing with saved data"
 
