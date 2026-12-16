@@ -353,10 +353,10 @@ elif page == "📊 Market Screener":
     with st.expander("ℹ️ How to Use Market Screener"):
         st.markdown('''
         **Steps:**
-        1. Tick ⚡ box ONLY when you need LIVE Yahoo data (adds ~2-4 min).
+        1. Tick ⚡ box ONLY when you need LIVE Yahoo data (cloud refresh ~8-12 min).
         2. Click `🔍 Scan Market Now` button (RAM scan ~1-2 min).
-        3. Review SMC & Momentum signals in summary table.
-        4. Use 📥 CSV /  HTML buttons (directly under the table) to export.
+        3. Read the 📅 Data basis caption under Last Scan - it tells you exactly how fresh the candles are.
+        4. Use 📥 CSV / 🌐 HTML buttons (directly under the table) to export.
         5. In the HTML report: **click any column header to sort** (▲/▼).
         6. Use Signal Details Inspector for in-depth analysis.
 
@@ -371,7 +371,7 @@ elif page == "📊 Market Screener":
 
     with col1:
         scan_button = st.button("🔍 Scan Market Now", type="primary")
-        live_update = st.checkbox("⚡ Refresh LIVE Yahoo data first (~2-4 min batch)", value=False)
+        live_update = st.checkbox("⚡ Refresh LIVE Yahoo data first (cloud ~8-12 min)", value=False)
 
     with col2:
         # Clear cache button
@@ -403,7 +403,7 @@ elif page == "📊 Market Screener":
                 _pat = st.secrets.get("GH_PAT", None)
             except Exception:
                 _pat = None
-            
+
             if not _pat:
                 st.warning("⚡ needs GH_PAT in Streamlit secrets - scanning with existing DB data instead.")
             else:
@@ -416,39 +416,53 @@ elif page == "📊 Market Screener":
                     _old_id = _r0["workflow_runs"][0]["id"]
                 except Exception:
                     _old_id = 0
-                    
+
+                _dispatch_ok = False
                 try:
-                    _rq.post(
+                    _rp = _rq.post(
                         f"https://api.github.com/repos/{_REPO}/actions/workflows/daily-sniper.yml/dispatches",
                         headers=_HDR, json={"ref": "main"}, timeout=15)
+                    if _rp.status_code in (200, 202, 204):
+                        _dispatch_ok = True
+                    else:
+                        st.error(f"⚡ Dispatch rejected by GitHub (HTTP {_rp.status_code}). "
+                                 f"If 401/403: GH_PAT secret invalid/expired - update it in Streamlit secrets. "
+                                 f"Scanning with existing DB data instead.")
                 except Exception:
-                    pass
-                    
-                bar = st.progress(0.0, text="⚡ Cloud lightning refresh dispatched... polling GitHub...")
-                _done = False
-                for _i in range(28):
-                    _time.sleep(15)
-                    _txt = f"⚡ Cloud refresh running... ({(_i + 1) * 15}s)"
-                    try:
-                        _r1 = _rq.get(
-                            f"https://api.github.com/repos/{_REPO}/actions/workflows/daily-sniper.yml/runs",
-                            headers=_HDR, params={"per_page": 1}, timeout=15).json()
-                        _run = _r1["workflow_runs"][0]
-                        _txt = f"⚡ Cloud run: {_run['status']} ({(_i + 1) * 15}s)"
-                        if _run["id"] != _old_id and _run["status"] == "completed":
-                            _done = True
-                    except Exception:
-                        pass
-                    bar.progress(min((_i + 1) / 28.0, 1.0), text=_txt)
-                    if _done:
-                        break
-                        
-                if _done:
-                    bar.progress(1.0, text="⚡ Cloud refresh complete!")
-                    st.success("⚡ Live Yahoo data landed in database.")
-                else:
-                    bar.progress(1.0, text="⚡ Timeout - using existing DB data.")
-                    st.warning("⚡ Cloud refresh not finished in 7 min - scanning with existing data.")
+                    st.error("⚡ Dispatch request failed (network). Scanning with existing DB data instead.")
+
+                if _dispatch_ok:
+                    bar = st.progress(0.0, text="⚡ Cloud lightning refresh dispatched... polling GitHub (up to 12 min)...")
+                    _done = False
+                    _conclusion = ""
+                    for _i in range(48):
+                        _time.sleep(15)
+                        _txt = f"⚡ Cloud refresh running... ({(_i + 1) * 15}s)"
+                        try:
+                            _r1 = _rq.get(
+                                f"https://api.github.com/repos/{_REPO}/actions/workflows/daily-sniper.yml/runs",
+                                headers=_HDR, params={"per_page": 1}, timeout=15).json()
+                            _run = _r1["workflow_runs"][0]
+                            _txt = f"⚡ Cloud run: {_run['status']} ({(_i + 1) * 15}s)"
+                            if _run["id"] != _old_id and _run["status"] == "completed":
+                                _done = True
+                                _conclusion = _run.get("conclusion", "")
+                        except Exception:
+                            pass
+                        bar.progress(min((_i + 1) / 48.0, 1.0), text=_txt)
+                        if _done:
+                            break
+
+                    if _done and _conclusion == "success":
+                        bar.progress(1.0, text="⚡ Cloud refresh complete!")
+                        st.success("⚡ Live Yahoo data landed in database.")
+                    elif _done:
+                        bar.progress(1.0, text=f"⚡ Cloud run finished: {_conclusion}")
+                        st.warning(f"⚡ Cloud run ended '{_conclusion}' - scanning with whatever is in DB now.")
+                    else:
+                        bar.progress(1.0, text="⚡ Timeout - using existing DB data.")
+                        st.warning("⚡ Cloud refresh still running after 12 min - scanning existing DB data now. "
+                                   "It lands in DB shortly; an unchecked scan in a few minutes will show it.")
         else:
             st.info("📡 Fast Scan: using database. Tick ⚡ box for LIVE Yahoo batch update via cloud.")
 
@@ -488,6 +502,13 @@ elif page == "📊 Market Screener":
 
         # Summary metrics
         st.markdown(f"**Last Scan:** {scan_time.strftime('%Y-%m-%d %H:%M:%S')}")
+        try:
+            from src.db_manager import db_manager as _dbm_f
+            _rf = _dbm_f.execute_query("SELECT MAX(date) FROM market_data", fetch='one')
+            _maxd = _rf[0] if isinstance(_rf, (tuple, list)) else _rf['max']
+            st.caption(f"📅 Data basis: DB candles up to {_maxd} (live Yahoo delay ~10-15 min)")
+        except Exception:
+            pass
 
         col1, col2, col3, col4, col5 = st.columns(5)
         col1.metric("Total Scanned", len(signals))
@@ -1158,4 +1179,4 @@ st.markdown(
     "IDX Hybrid Sniper v2.0 | Buy on Weakness, Sell on Strength, Ride the Monster Trend"
     "</div>",
     unsafe_allow_html=True
-                    )
+                                                       )
