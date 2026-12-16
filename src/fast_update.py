@@ -1,8 +1,7 @@
 """
-IDX Hybrid Sniper - Lightning Parallel Updater v7.0 (Bulk-Save Edition)
-Phase 1: parallel fetch (8 workers, chrome session, 6-min deadline) -> frames in MEMORY
-Phase 2: chunked multi-row INSERTs (<=400 rows/statement) -> seconds
-Phase 3: hard_exit so hung threads can never delay the job
+IDX Hybrid Sniper - Lightning Parallel Updater v8.0 (WIB Stamp Edition)
+v7 bulk-save + writes meta.last_refresh = completion time in WIB,
+so the Streamlit sidebar can always show exactly when data last landed.
 """
 import os
 import socket
@@ -10,7 +9,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 import yfinance as yf
@@ -23,6 +22,7 @@ from src.db_manager import db_manager
 WORKERS = 8
 DEADLINE_SECONDS = 6 * 60
 INSERT_CHUNK = 400
+WIB = timezone(timedelta(hours=7))
 
 _local = threading.local()
 
@@ -110,6 +110,21 @@ def _bulk_save(frames):
     return saved
 
 
+def _stamp_refresh():
+    try:
+        db_manager.execute_query(
+            "CREATE TABLE IF NOT EXISTS meta "
+            "(key TEXT PRIMARY KEY, value TEXT)")
+        now_wib = datetime.now(WIB).strftime('%Y-%m-%d %H:%M WIB')
+        db_manager.execute_query(
+            "INSERT INTO meta (key, value) VALUES ('last_refresh', %s) "
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            (now_wib,))
+        print("STAMP:", now_wib)
+    except Exception as e:
+        print("stamp failed:", str(e)[:120])
+
+
 def run_lightning_update(progress_cb=None, hard_exit=False):
     tickers = data_engine.get_tickers()
     last = _global_last_date()
@@ -152,6 +167,8 @@ def run_lightning_update(progress_cb=None, hard_exit=False):
     sys.stdout.flush()
     stats["rows_saved"] = _bulk_save(frames)
     print("SAVE PHASE DONE rows:", stats["rows_saved"])
+    sys.stdout.flush()
+    _stamp_refresh()
     sys.stdout.flush()
 
     if hard_exit:
